@@ -29,6 +29,7 @@ body {
 
 canvas {
     display: block;
+    touch-action: none;
     /*width: 1280px;*/
     /*height: 720px;*/
     /*width: 100vw;*/
