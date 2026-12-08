@@ -16,7 +16,6 @@ export class PixelRenderer {
         // Rendered
         this.renderer = new THREE.WebGLRenderer({canvas: canvas});
 
-
         // Composer
         this.composer = new EffectComposer(this.renderer);
 
@@ -34,7 +33,11 @@ export class PixelRenderer {
 
 
         // Responsive
-        window.addEventListener('resize', () => this.resize());
+        this.needsResize = false;
+        this.lastWidth = 0;
+        this.lastHeight = 0;
+        this.lastDPR = 0;
+        window.addEventListener('resize', () => this.needsResize = true);
         this.resize();
     }
 
@@ -49,11 +52,19 @@ export class PixelRenderer {
         if (RENDER_WIDTH <= 0 || RENDER_HEIGHT <= 0) {
             return;
         }
+        
+        if (RENDER_WIDTH === this.lastWidth && RENDER_HEIGHT === this.lastHeight && DPR === this.lastDPR) {
+            return;
+        }
 
         const VIEW_HEIGHT = RENDER_HEIGHT / (16 * Math.SQRT2);
 
         const PHYS_WIDTH = RENDER_WIDTH * PIXEL_SIZE;
         const PHYS_HEIGHT = RENDER_HEIGHT * PIXEL_SIZE;
+        
+        this.lastWidth = RENDER_WIDTH;
+        this.lastHeight = RENDER_HEIGHT;
+        this.lastDPR = DPR;
 
 
         // Rendered
@@ -80,6 +91,12 @@ export class PixelRenderer {
     }
 
     render() {
+
+        if (this.needsResize){
+            this.needsResize = false;
+            this.resize();
+        }
+        
         this.composer.render();
     }
 }
