@@ -39,6 +39,10 @@ export class PixelRenderer {
         this.lastDPR = 0;
         window.addEventListener('resize', () => this.needsResize = true);
         this.resize();
+
+
+        this.renderer.shadowMap.enabled = true;
+        this.renderer.shadowMap.type = THREE.BasicShadowMap;
     }
 
     resize() {
@@ -91,7 +95,6 @@ export class PixelRenderer {
     }
 
     render() {
-
         if (this.needsResize){
             this.needsResize = false;
             this.resize();

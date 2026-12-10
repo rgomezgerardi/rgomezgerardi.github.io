@@ -16,8 +16,10 @@ const loader = new GLTFLoader();
 
 const pieces = [
     { name: 'floor',      path: 'glb/floor.glb', position: [0, 0, 0],            rotationY: 0,           halfOffset: [0.5, 0.5] },
-    { name: 'wall-right', path: 'glb/wall.glb',  position: [-0.5, 12.66, -66.5], rotationY: 0,           halfOffset: [0, 0] },
-    { name: 'wall-left',  path: 'glb/wall.glb',  position: [-66.5, 12.66, 0.5],  rotationY: Math.PI / 2, halfOffset: [0, 0] },
+    { name: 'wall-north', path: 'glb/wall.glb',  position: [-0.5, 12.66, -66.5], rotationY: 0,           halfOffset: [0, 0] },
+    { name: 'wall-west',  path: 'glb/wall.glb',  position: [-66.5, 12.66, 0.5],  rotationY: Math.PI / 2, halfOffset: [0, 0] },
+    // { name: 'cube',  path: 'glb/cube.glb',  position: [0, 60, 0],  rotationY: 0, halfOffset: [0, 0] },
+    // { name: 'sphere',  path: 'glb/sphere.glb',  position: [0, 60, 0],  rotationY: 0, halfOffset: [0, 0] },
 ];
 
 async function loadModel(path) {
@@ -26,6 +28,50 @@ async function loadModel(path) {
         if (obj.isMesh) {
             obj.material.map.magFilter = THREE.NearestFilter;
             obj.material.map.minFilter = THREE.NearestFilter;
+
+            obj.castShadow = true;
+            obj.receiveShadow = true;
+            
+            obj.material.onBeforeCompile = (shader) => {
+                shader.fragmentShader = shader.fragmentShader.replace(
+                    'void main() {',
+                    
+                    `float bayer2(vec2 p) {
+                    vec2 q = mod(floor(p), 2.0);
+                    return (2.0 * q.x + 3.0 * q.y - 4.0 * q.x * q.y + 0.5) / 4.0;
+                    }
+                    
+                    float bayer4(vec2 p) {
+                    ivec2 q = ivec2(mod(floor(p), 4.0));
+                    const float m[16] = float[16](
+                        0.,  8.,  2., 10.,
+                        12., 4., 14.,  6.,
+                        3., 11.,  1.,  9.,
+                        15., 7., 13.,  5.
+                    );
+                        return (m[q.x + 4 * q.y] + 0.5) / 16.0;
+                    }
+                    
+                    void main() {`
+                );
+                
+                
+                shader.fragmentShader = shader.fragmentShader.replace(
+                    '#include <lights_physical_fragment>',
+                    `vec3 baseColor = diffuseColor.rgb;
+                     diffuseColor.rgb = vec3(1.0);
+                     #include <lights_physical_fragment>`
+                );
+                
+                shader.fragmentShader = shader.fragmentShader.replace(
+                    '#include <opaque_fragment>',
+                    `float light = dot(outgoingLight, vec3(0.299, 0.587, 0.114));
+                     //float lit = 1.0;  // Disable Shadows
+                     float lit = step(bayer2(gl_FragCoord.xy), light); 
+                     outgoingLight = mix(vec3(1.0, 1.0, 1.0), baseColor, lit); 
+                     #include <opaque_fragment>`
+                );
+            }
         }
     })
 

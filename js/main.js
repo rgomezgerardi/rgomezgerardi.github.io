@@ -17,9 +17,12 @@ scene.add(group);  // Room
 
 
 // Light
-const ambientLight = new THREE.AmbientLight(0xffffff, 1.5);
-const directionalLight = new THREE.DirectionalLight(0xffffff, 2);
+const ambientLight = new THREE.AmbientLight(0xff0000, 1);
+const directionalLight = new THREE.DirectionalLight(0xffffff, 4);
 directionalLight.position.set(3, 5, 2);
+directionalLight.castShadow = true;
+directionalLight.shadow.normalBias = 0.02;
+
 
 scene.add(ambientLight);
 scene.add(directionalLight);
