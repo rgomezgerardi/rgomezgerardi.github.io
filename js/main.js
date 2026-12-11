@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PixelRenderer } from './renderer.js';
 import { CameraController } from './camera.js';
-import { applyPixelPhase, group } from './room.js';
+import { applyPixelPhase, applyWallFade, group } from './room.js';
 
 
 
@@ -34,6 +34,7 @@ animate();
 function animate() {
     const angle = cameraController.update(); 
     applyPixelPhase(angle);
+    applyWallFade(cameraController.camera);
     requestAnimationFrame(animate);
     pixelRenderer.render()
 }

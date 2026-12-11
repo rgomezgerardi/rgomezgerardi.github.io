@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-const ANIM_DURATION = 300;
+const ANIM_DURATION = 1000;
 const DEG_PER_PX = 0.3;
 
 const near = 0.05;
@@ -106,7 +106,7 @@ export class CameraController {
 
 
 function easeOutBack(t) {
-    const c1 = 1.2;          // overshoot strength
+    const c1 = 1;          // overshoot strength
     const c3 = c1 + 1;
     return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
 }
