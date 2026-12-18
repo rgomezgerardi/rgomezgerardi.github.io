@@ -5,6 +5,17 @@ import { centerOffset } from './camera.js';
 const BB_EXPORT_SCALE = 16; // Blockbench
 const BB_UNIT = 1 / BB_EXPORT_SCALE; // 0.0625
 
+const DROP_START_HEIGHT = 40;  // default start height (world units) and reference height for DROP_DURATION
+const METERS_PER_UNIT = 0.08;  // only sets the animation speed (gravity scale), not the room's real size
+// Time of the first fall from DROP_START_HEIGHT under real gravity (sqrt(2h/g)); other heights scale with sqrt(h)
+const DROP_DURATION = Math.sqrt(2 * DROP_START_HEIGHT * METERS_PER_UNIT / 9.81) * 1000;
+const DROP_STAGGER = 400;  // ms between groups (floor, walls, objects)
+const DROP_ORDER = { floor: 0, wall: 1, object: 2 };
+const DROP_PIECE_STAGGER = 100;  // ms between pieces inside a group
+const DEFAULT_BOUNCE = 0.52;
+const PIXEL_Y = BB_UNIT * Math.sqrt(2 / 3);  // one art pixel in world Y at the 30° camera: BB_UNIT * sqrt(2/3)
+let dropStart = null;
+
 // Direction from the table toward the light. main.js updates it every frame, and makeShadowMesh reads it to know where to project shadows
 export const lightDir = new THREE.Vector3(0, 1, 0);
 // Height of the table's surface, a bit below the floor so they don't overlap
@@ -56,14 +67,15 @@ const loader = new GLTFLoader();
 
 // normal: the wall's outward direction [x, z], used by applyWallFade
 // walls are offset so their inner faces sit flush against the floor
+// optional: normal (walls only), bounce (default DEFAULT_BOUNCE), dropHeight (default DROP_START_HEIGHT)
 const pieces = [
-    { name: 'floor',      path: 'glb/floor.glb', position: [0, 0, 0],            rotationY: 0,           halfOffset: [0.5, 0.5] },
-    { name: 'wall-north', path: 'glb/wall.glb',  position: [-0.5, 12.66, -66.5], rotationY: 0,           halfOffset: [0, 0] , normal: [0, -1] },
-    { name: 'wall-west',  path: 'glb/wall.glb',  position: [-66.5, 12.66, 0.5],  rotationY: Math.PI / 2, halfOffset: [0, 0] , normal: [-1, 0] },
-    { name: 'wall-south', path: 'glb/wall.glb', position: [0.5, 12.66, 66.5],  rotationY: Math.PI,      halfOffset: [0, 0] , normal: [0, 1] },
-    { name: 'wall-east',  path: 'glb/wall.glb', position: [66.5, 12.66, -0.5], rotationY: -Math.PI / 2, halfOffset: [0, 0] , normal: [1, 0] },
+    { name: 'floor',      path: 'glb/floor.glb', position: [0, 0, 0],            rotationY: 0,           halfOffset: [0.5, 0.5],                drop: 'floor', bounce: 0.3},  
+    { name: 'wall-north', path: 'glb/wall.glb',  position: [-0.5, 12.66, -66.5], rotationY: 0,           halfOffset: [0, 0] , normal: [0, -1],  drop: 'wall'}, 
+    { name: 'wall-west',  path: 'glb/wall.glb',  position: [-66.5, 12.66, 0.5],  rotationY: Math.PI / 2, halfOffset: [0, 0] , normal: [-1, 0],  drop: 'wall'},
+    { name: 'wall-south', path: 'glb/wall.glb', position: [0.5, 12.66, 66.5],  rotationY: Math.PI,       halfOffset: [0, 0] , normal: [0, 1],   drop: 'wall'},
+    { name: 'wall-east',  path: 'glb/wall.glb', position: [66.5, 12.66, -0.5], rotationY: -Math.PI / 2,  halfOffset: [0, 0] , normal: [1, 0],   drop: 'wall'}, 
     // { name: 'cube',  path: 'glb/cube.glb',  position: [0, 60, 0],  rotationY: 0, halfOffset: [0, 0] },
-    // { name: 'sphere',  path: 'glb/sphere.glb',  position: [0, 60, 0],  rotationY: 0, halfOffset: [0, 0] },
+    { name: 'sphere', path: 'glb/sphere.glb', position: [0, 60, 0], rotationY: 0, halfOffset: [0, 0], drop: 'object', bounce: 0.7, dropHeight: 40}, 
 ];
 
 
@@ -238,10 +250,13 @@ async function loadModel(path) {
 const paths = [... new Set(pieces.map(p => p.path))];
 const loaded = await Promise.all(paths.map(loadModel));
 const models = Object.fromEntries(paths.map((path, i) => [path, loaded[i]]))
+const dropCount = {};
+
 
 for (const piece of pieces) {
     const mesh = models[piece.path].clone();
     mesh.userData.normal = piece.normal;
+    
 
     // Collect the meshes first and then add to them. Adding while traversing would visit the new shadow meshes too, and loop forever
     const parts = [];
@@ -257,6 +272,17 @@ for (const piece of pieces) {
     mesh.name = piece.name;
     mesh.userData.basePosition = mesh.position.clone();
     mesh.userData.halfOffset = piece.halfOffset;
+    mesh.userData.normal = piece.normal;
+    mesh.userData.dropGroup = piece.drop;
+    mesh.userData.bounce = piece.bounce ?? DEFAULT_BOUNCE;
+    mesh.userData.dropHeight = piece.dropHeight ?? DROP_START_HEIGHT;
+    
+    mesh.userData.dropOffset = mesh.userData.dropHeight;  // Current height above the final position; updateDrop rewrites it every frame
+    
+    const index = dropCount[piece.drop] ?? 0;
+    dropCount[piece.drop] = index + 1;
+    mesh.userData.dropIndex = index;
+    
     group.add(mesh);
 }
 
@@ -332,8 +358,43 @@ export function applyPixelPhase(degrees){
         const base = mesh.userData.basePosition;
         mesh.position.set(
             base.x + (h[0] * (c - 1) - h[1] * s) * BB_UNIT,
-            base.y,
+            base.y + mesh.userData.dropOffset,   // dropOffset must be added here, because this function overwrites position every frame
             base.z + (h[0] * s + h[1] * (c - 1)) * BB_UNIT
         );
     }
+}
+
+// s = time since this piece's delay, in units of its first fall (s = 1 is the first impact)
+export function updateDrop(now) {
+    if (!dropStart){
+        dropStart = now;
+    }
+
+    const elapsed = now - dropStart;
+    for (const mesh of group.children) {
+        if (!mesh.userData.basePosition) continue;
+        const delay = DROP_ORDER[mesh.userData.dropGroup] * DROP_STAGGER + mesh.userData.dropIndex * DROP_PIECE_STAGGER;
+        const duration = DROP_DURATION * Math.sqrt(mesh.userData.dropHeight / DROP_START_HEIGHT);
+        const s = Math.max(0, (elapsed - delay) / duration);
+        const k = bounceFall(s, mesh.userData.bounce);
+        
+        const raw = mesh.userData.dropHeight * k;
+        mesh.userData.dropOffset = Math.round(raw / PIXEL_Y) * PIXEL_Y;
+    }
+}
+
+
+// Fraction of the start height left at time s. e = restitution (share of the speed kept per impact)
+// Each bounce is a parabola e times shorter than the previous one
+function bounceFall(s, e) {
+    e = Math.min(e, 0.95);
+    if (s < 1) return 1 - s * s;       // first fall takes exactly 1 unit of time
+    s -= 1;
+    let d = 2 * e;                     // duration of the first bounce
+    while (s > d) {
+        s -= d;
+        d *= e;
+        if (d < 1e-4) return 0;        // the bounces are done
+    }
+    return s * (d - s);
 }

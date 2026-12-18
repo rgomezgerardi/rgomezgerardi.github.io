@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { PixelRenderer } from './renderer.js';
 import { CameraController } from './camera.js';
-import { applyPixelPhase, applyWallFade, lightDir, group } from './room.js';
+import { applyPixelPhase, applyWallFade, lightDir, group, updateDrop } from './room.js';
 
 
 
@@ -52,6 +52,7 @@ animate();
 function animate() {
     const angle = cameraController.update(); 
     applyPixelPhase(angle);
+    updateDrop(performance.now());
     
     // turn the light around the room center by the same amount as the camera
     const d = (angle - 45) * Math.PI / 180;
