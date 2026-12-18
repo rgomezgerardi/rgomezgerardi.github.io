@@ -5,6 +5,11 @@ import { centerOffset } from './camera.js';
 const BB_EXPORT_SCALE = 16; // Blockbench
 const BB_UNIT = 1 / BB_EXPORT_SCALE; // 0.0625
 
+// Direction from the table toward the light. main.js updates it every frame, and makeShadowMesh reads it to know where to project shadows
+export const lightDir = new THREE.Vector3(0, 1, 0);
+// Height of the table's surface, a bit below the floor so they don't overlap
+const TABLE_Y = -BB_UNIT * 20;
+
 // The camera's ease-out approaches the snap angle slowly, so without a margin the fade would creep toward 1 and leave a sliver of the wall for the whole tail of the ease.
 // With a margin, the fade reaches exactly 0 or 1 about 8° before the snap angle and holds. Lower value = bigger margin (0.6 ≈ 8°, 0.7 ≈ 0.5°).
 const FADE_SNAP_MARGIN = 0.6;       // lower = walls finish fading earlier before the snap angle
@@ -204,9 +209,10 @@ export function applyWallFade(camera) {
         
         const side = Math.sign(-n[1] * cx + n[0] * cz);
         mesh.traverse(o => {
-            if (o.isMesh) {
+            if (o.isMesh && o.material.userData.fade) {
                 o.material.userData.fade.value = eased;
                 o.material.userData.side.value = side;
+                
             }
         });
     }
@@ -237,14 +243,15 @@ for (const piece of pieces) {
     const mesh = models[piece.path].clone();
     mesh.userData.normal = piece.normal;
 
-    mesh.traverse((obj) => {
-        if (obj.isMesh) {
-            obj.material = obj.material.clone();
-            obj.customDepthMaterial = applyDither(obj.material, obj.geometry);
-        }
-    });
+    // Collect the meshes first and then add to them. Adding while traversing would visit the new shadow meshes too, and loop forever
+    const parts = [];
+    mesh.traverse((obj) => { if (obj.isMesh) parts.push(obj); });
+    for (const obj of parts) {
+        obj.material = obj.material.clone();  // each piece needs its own material (own fade value)
+        obj.customDepthMaterial = applyDither(obj.material, obj.geometry);  // dither + fade, and the depth material for the floor/wall shadows
+        obj.add(makeShadowMesh(obj.geometry, obj.material));  // flat copy that draws this piece's shadow on the table
+    }
 
-    
     mesh.position.fromArray(piece.position).multiplyScalar(BB_UNIT);
     mesh.rotation.y = piece.rotationY;
     mesh.name = piece.name;
@@ -253,6 +260,68 @@ for (const piece of pieces) {
     group.add(mesh);
 }
 
+
+// Table: a huge flat plane under the room. It doesn't receive the shadow picture,
+// the shadows on it come from the flattened copies in makeShadowMesh
+const geometry = new THREE.PlaneGeometry(1000, 1000);  // big enough to fill tall screens
+const material = new THREE.MeshStandardMaterial({});   // lit material, a realistic table is planned later (#11)
+const table = new THREE.Mesh(geometry, material);
+
+// material.color = new THREE.Color(0xff0000);  // red test color
+material.color = new THREE.Color(0x000000);
+table.rotation.x = -Math.PI / 2;  // PlaneGeometry stands upright, this lays it flat facing up
+table.position.y = TABLE_Y;
+table.receiveShadow = false;
+group.add(table);
+
+
+
+// Builds the shadow of a piece on the table: the same geometry with a material whose vertex shader
+// flattens it onto the table along the light direction, and whose fragment shader dithers it
+// with the same fade as the wall (on the screen's pixel grid)
+function makeShadowMesh(geometry, srcMat) {
+    const mat = new THREE.MeshBasicMaterial({ color: 0x000000, side: THREE.DoubleSide });  // flat color, no lighting. DoubleSide: flattened triangles can end up facing either way
+
+    mat.onBeforeCompile = (shader) => {
+        shader.uniforms.uLightDir = { value: lightDir };
+        shader.uniforms.uY        = { value: TABLE_Y + 0.01 };  // just above the table so they don't z-fight
+        // shared with the wall's material, so the shadow fades together with the wall
+        shader.uniforms.uFade     = srcMat.userData.fade;
+        shader.uniforms.uSide     = srcMat.userData.side;
+        shader.uniforms.uWallMin  = srcMat.userData.wallMin;
+        shader.uniforms.uWallSize = srcMat.userData.wallSize;
+
+        shader.vertexShader = shader.vertexShader
+            .replace('void main() {',
+                `uniform vec3 uLightDir; uniform float uY;
+                 varying vec3 vWallPos;
+                 void main() {`)
+            .replace('#include <project_vertex>',
+                `vec4 wp = modelMatrix * vec4(transformed, 1.0);  // vertex position in the world
+                 // slide the vertex along the light ray until it reaches the table's height
+                 wp.xyz -= uLightDir * ((wp.y - uY) / uLightDir.y);
+                 vWallPos = position;  // the fade needs the position inside the wall
+                 vec4 mvPosition = viewMatrix * wp;
+                 gl_Position = projectionMatrix * mvPosition;`);
+
+        shader.fragmentShader = shader.fragmentShader
+            .replace('void main() {',
+                `uniform float uFade; uniform float uSide;
+                 uniform vec3 uWallMin; uniform vec3 uWallSize;
+                 varying vec3 vWallPos;
+                 float bayer2(vec2 p) {
+                     vec2 q = mod(floor(p), 2.0);
+                     return (2.0 * q.x + 3.0 * q.y - 4.0 * q.x * q.y + 0.5) / 4.0;
+                 }
+                 void main() {`)
+            .replace('#include <clipping_planes_fragment>',
+                `${FADE_BAND}
+                 if (k < bayer2(gl_FragCoord.xy)) discard;  // same dither as the wall fade`);
+    };
+    const shadow = new THREE.Mesh(geometry, mat);
+    shadow.frustumCulled = false;  // the flattened shape is not where the original bounding box is, so don't let Three.js hide it
+    return shadow;
+}
 
 export function applyPixelPhase(degrees){
     const f = (45 - degrees) * Math.PI / 180;

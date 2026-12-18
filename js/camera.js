@@ -3,12 +3,11 @@ import * as THREE from 'three';
 const ANIM_DURATION = 1000;
 const DEG_PER_PX = 0.3;
 
-const near = 0.05;
-const far = 100;
 
 // Camera Position
-const CAMERA_DISTANCE = 10;
-
+const CAMERA_DISTANCE = 500;
+const near = 0.05;
+const far = 1000;
 
 
 const elevation = 30 * Math.PI / 180;
